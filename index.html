@@ -47,7 +47,7 @@ function buatRun(){
   function Runner(ok, fail){ this._ok = ok; this._fail = fail; }
   Runner.prototype.withSuccessHandler = function(f){ return new Runner(f, this._fail); };
   Runner.prototype.withFailureHandler = function(f){ return new Runner(this._ok, f); };
-  ['apiLogin','apiDaftar','apiGantiPassword','apiLogout','apiDaftarPilihan','apiLihatTrip','apiAksi'].forEach(function(fn){
+  ['apiLogin','apiDaftar','apiGantiPassword','apiLogout','apiDaftarPilihan','apiLihatTrip','apiAksi','apiDashboard'].forEach(function(fn){
     Runner.prototype[fn] = function(){
       var ok = this._ok, fail = this._fail, args = Array.prototype.slice.call(arguments);
       fetch(API_URL, { method: 'POST', credentials: 'omit', redirect: 'follow',
@@ -128,7 +128,7 @@ function layarLogin(peran){
       '<button class="' + (peran==='penerima'?'':'sec') + '" onclick="layarLogin(\'penerima\')">Penerima BYD</button>' +
     '</div>' +
     '<label>Nomor HP</label><input id="hp" type="tel" inputmode="numeric" placeholder="0877xxxxxxxx">' +
-    '<label>Password</label><input id="pw" type="password" placeholder="Awal: tanggal lahir DDMMYYYY">' +
+    '<label>Password (tanggal lahir DDMMYYYY)</label><input id="pw" type="password" inputmode="numeric" placeholder="contoh 31051998">' +
     '<button onclick="login(\'' + peran + '\')">Masuk</button>' +
     (peran === 'supir' ? '<button class="sec" onclick="layarDaftar()">Belum punya akun? Daftar</button>' : '') +
     '<p class="hint">Setelah masuk, Anda tetap login 30 hari di HP ini.</p></div>'
@@ -143,7 +143,7 @@ function login(peran){
 }
 
 function layarDaftar(){
-  var opsVendor = PILIHAN.vendor.map(function(v){ return '<option>' + esc(v) + '</option>'; }).join('');
+  var opsVendor = PILIHAN.vendor.filter(function(v){ return v !== 'SLI'; }).map(function(v){ return '<option>' + esc(v) + '</option>'; }).join('');
   layar(
     '<div class="card"><b>Daftar akun supir</b>' +
     '<label>Nama lengkap (sesuai KTP)</label><input id="d_nama">' +
@@ -152,7 +152,7 @@ function layarDaftar(){
     '<label>Nomor HP</label><input id="d_hp" type="tel" inputmode="numeric">' +
     '<label>Vendor</label><select id="d_vendor"><option value="">-- pilih --</option><option>SLI</option>' + opsVendor + '</select>' +
     '<label>Nopol yang biasa dibawa</label><input id="d_nopol" placeholder="AD 1417 SA">' +
-    '<label>Buat password (min. 6, bukan tanggal lahir)</label><input id="d_pw" type="password">' +
+    '<p class="hint">Password untuk login = tanggal lahir Anda (DDMMYYYY).</p>' +
     '<label style="display:flex;gap:8px;align-items:flex-start"><input id="d_setuju" type="checkbox" style="width:auto;margin-top:3px">' +
     '<span class="hint">Saya setuju NIK dan data saya dipakai PT Sinergi Logistik Indonesia hanya untuk keperluan operasional pengiriman.</span></label>' +
     '<button onclick="daftar()">Daftar</button><button class="sec" onclick="layarLogin()">Kembali</button></div>'
@@ -160,7 +160,7 @@ function layarDaftar(){
 }
 function daftar(){
   var d = { nama: $('d_nama').value, nik: $('d_nik').value, tglLahir: $('d_tgl').value, hp: $('d_hp').value,
-    vendor: $('d_vendor').value, nopol: $('d_nopol').value, password: $('d_pw').value, setuju: $('d_setuju').checked };
+    vendor: $('d_vendor').value, nopol: $('d_nopol').value, setuju: $('d_setuju').checked };
   panggil('apiDaftar', [d], function(r){ simpanSesi(r.token, 'supir', r.nama); tampilPesan('Akun dibuat. Admin akan memverifikasi data Anda.', 'sukses'); lanjut(); });
 }
 

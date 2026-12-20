@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SLI - Monitoring Pengiriman</title>
+<style>
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f2f4f7;color:#1d2433}
+  header{background:#1f3864;color:#fff;padding:12px 18px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+  header b{font-size:17px} header small{opacity:.8;display:block}
+  header button{background:#2e4d86;color:#fff;border:0;border-radius:8px;padding:8px 12px;font-size:14px;cursor:pointer}
+  main{padding:14px;max-width:1500px;margin:auto}
+  .card{background:#fff;border-radius:12px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .login{max-width:420px;margin:40px auto}
+  label{display:block;font-size:14px;margin:10px 0 4px;color:#444}
+  input,select{width:100%;padding:11px;font-size:16px;border:1px solid #c8ccd4;border-radius:8px}
+  .btn{width:100%;padding:13px;font-size:16px;font-weight:600;border:0;border-radius:10px;margin-top:14px;background:#1f3864;color:#fff;cursor:pointer}
+  .msg{padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:14px}
+  .err{background:#fde7e7;color:#8a1c1c}
+  .ringkas{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+  .kotak{background:#fff;border-radius:12px;padding:12px 14px;box-shadow:0 1px 3px rgba(0,0,0,.08);cursor:pointer;border:2px solid transparent}
+  .kotak.aktif{border-color:#1f3864}
+  .kotak .n{font-size:28px;font-weight:700}
+  .kotak .l{font-size:13px;color:#555}
+  .alat{display:flex;gap:10px;margin-bottom:10px;flex-wrap:wrap;align-items:center}
+  .alat input{max-width:320px}
+  .info{font-size:13px;color:#666}
+  .tabel{overflow:auto;background:#fff;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  table{border-collapse:collapse;width:100%;font-size:13px;min-width:1100px}
+  th{background:#1f3864;color:#fff;text-align:left;padding:9px 8px;position:sticky;top:0;white-space:nowrap}
+  td{padding:8px;border-bottom:1px solid #eef0f3;vertical-align:top}
+  tr:hover td{background:#f7f9fc}
+  .st{display:inline-block;padding:3px 9px;border-radius:20px;font-weight:600;font-size:12px;white-space:nowrap}
+  .s1{background:#eceff3;color:#444}.s2{background:#e8f0fe;color:#174ea6}.s3{background:#fff3cd;color:#7a5b00}
+  .s4{background:#ffe2c6;color:#8a4500}.s4x{background:#fde7e7;color:#8a1c1c}.s5{background:#e6f4ea;color:#1e6b33}
+  .s6,.s7{background:#d5ecdc;color:#14532d}
+  .lama{color:#c5221f;font-weight:700}
+  .tanda{color:#c5221f;font-size:12px}
+  .kecil{color:#777;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <div><b>PT Sinergi Logistik Indonesia</b><small>Monitoring Pengiriman Kontainer</small></div>
+  <div id="kanan"></div>
+</header>
+<main>
+  <div id="pesan"></div>
+  <div id="isi"></div>
+</main>
+
+<script>
+// ====== URL web app Apps Script (berakhiran /exec) ======
+var API_URL = 'https://script.google.com/macros/s/AKfycbzxICWT9bKOq7gZuE-eiDVYnCmgR1DmSCYOYwa94kg1qsoA9NwwntbtKsv8Pz_K0tyQtw/exec';
+var REFRESH_DETIK = 60;
+var BATAS_TUNGGU_MENIT = 240; // waktu tunggu di BYD lebih dari ini diberi warna merah
+
+var GRUP = [
+  { kode: '1.', label: 'Menunggu supir', kelas: 's1' },
+  { kode: '2.', label: 'Job diterima', kelas: 's2' },
+  { kode: '3.', label: 'Sudah muat / di jalan', kelas: 's3' },
+  { kode: '4.', label: 'Tiba di BYD (antre bongkar)', kelas: 's4' },
+  { kode: '4x', label: 'Tidak diterima BYD', kelas: 's4x' },
+  { kode: '5.', label: 'Selesai bongkar', kelas: 's5' },
+  { kode: '6.', label: 'Retur depo', kelas: 's6' },
+  { kode: '7.', label: 'Selesai / lolo', kelas: 's7' }
+];
+var token = localStorage.getItem('sli_dash_token');
+var DATA = [], FILTER = '', CARI = '', timer = null;
+
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function pesan(t){ $('pesan').innerHTML = t ? '<div class="msg err">' + esc(t) + '</div>' : ''; }
+function grupDari(st){ st = String(st || ''); for (var i = GRUP.length - 1; i >= 0; i--) if (st.indexOf(GRUP[i].kode) === 0) return GRUP[i]; return GRUP[0]; }
+
+function api(fn, args){
+  return fetch(API_URL, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ fn: fn, args: args || [] }) })
+    .then(function(r){ return r.json(); })
+    .then(function(j){ if (j.error) throw new Error(j.error); return j.hasil; });
+}
+
+function layarLogin(){
+  $('kanan').innerHTML = '';
+  $('isi').innerHTML = '<div class="card login"><b>Masuk dashboard</b>' +
+    '<p class="info">Untuk penerima BYD dan admin SLI (akun di tab PENERIMA).</p>' +
+    '<label>Nomor HP</label><input id="hp" type="tel" inputmode="numeric">' +
+    '<label>Password (tanggal lahir DDMMYYYY)</label><input id="pw" type="password" inputmode="numeric">' +
+    '<button class="btn" id="btnMasuk">Masuk</button></div>';
+  $('btnMasuk').addEventListener('click', function(){
+    pesan('');
+    api('apiLogin', [$('hp').value, $('pw').value, 'penerima']).then(function(r){
+      if (!r.ok) return pesan(r.pesan);
+      token = r.token; localStorage.setItem('sli_dash_token', token); muat();
+    }).catch(function(e){ pesan('Gagal: ' + e.message); });
+  });
+}
+
+function keluar(){
+  if (token) api('apiLogout', [token]).catch(function(){});
+  token = null; localStorage.removeItem('sli_dash_token'); clearInterval(timer); layarLogin();
+}
+
+function muat(){
+  api('apiDashboard', [token, 14]).then(function(r){
+    if (!r.ok) { pesan(r.pesan); return; }
+    pesan('');
+    DATA = r.trip;
+    $('kanan').innerHTML = '<span style="font-size:13px;margin-right:10px">' + esc(r.nama) + (r.admin ? ' (admin)' : '') + '</span>' +
+      '<button id="btnMuat">Muat ulang</button> <button id="btnKeluar">Keluar</button>';
+    $('btnMuat').addEventListener('click', muat);
+    $('btnKeluar').addEventListener('click', keluar);
+    tampil(r);
+    clearInterval(timer); timer = setInterval(muat, REFRESH_DETIK * 1000);
+  }).catch(function(e){
+    if (String(e.message).indexOf('SESI_HABIS') > -1) { keluar(); pesan('Sesi habis, silakan masuk lagi.'); return; }
+    pesan('Gagal memuat data: ' + e.message + '. Akan dicoba lagi otomatis.');
+  });
+}
+
+function tampil(r){
+  var hitung = {}; GRUP.forEach(function(g){ hitung[g.kode] = 0; });
+  DATA.forEach(function(t){ hitung[grupDari(t.status).kode]++; });
+  var h = '<div class="ringkas">' + GRUP.map(function(g){
+    return '<div class="kotak' + (FILTER === g.kode ? ' aktif' : '') + '" data-f="' + g.kode + '"><div class="n">' + hitung[g.kode] +
+      '</div><div class="l"><span class="st ' + g.kelas + '">' + esc(g.label) + '</span></div></div>';
+  }).join('') + '</div>';
+  h += '<div class="alat"><input id="cari" placeholder="Cari no. SJ, kontainer, supir, nopol..." value="' + esc(CARI) + '">' +
+    (FILTER ? '<button class="btn" style="width:auto;margin:0;padding:9px 14px" id="btnSemua">Tampilkan semua</button>' : '') +
+    '<span class="info">Diperbarui ' + esc(r ? r.diperbarui : '') + ' WIB, otomatis tiap ' + REFRESH_DETIK + ' detik. Trip selesai > 14 hari tidak ditampilkan.</span></div>';
+  h += '<div class="tabel"><table><thead><tr><th>No. SJ</th><th>Kontainer</th><th>Customer / BL</th><th>Vendor</th><th>Supir / Nopol</th>' +
+    '<th>Status</th><th>Terima job</th><th>Muat</th><th>Tiba BYD</th><th>Selesai bongkar</th><th>Lama di BYD</th><th>Balikan / Depo</th><th>Lolo</th><th>Tanda</th></tr></thead><tbody id="baris"></tbody></table></div>';
+  $('isi').innerHTML = h;
+  document.querySelectorAll('.kotak').forEach(function(k){
+    k.addEventListener('click', function(){ FILTER = FILTER === k.dataset.f ? '' : k.dataset.f; tampil(r); });
+  });
+  if ($('btnSemua')) $('btnSemua').addEventListener('click', function(){ FILTER = ''; tampil(r); });
+  $('cari').addEventListener('input', function(){ CARI = this.value; isiBaris(); });
+  isiBaris();
+}
+
+function jamMenit(m){ if (m == null) return ''; var j = Math.floor(m / 60); return (j ? j + ' j ' : '') + (m % 60) + ' m'; }
+
+function isiBaris(){
+  var q = CARI.toLowerCase();
+  var rows = DATA.filter(function(t){
+    if (FILTER && grupDari(t.status).kode !== FILTER) return false;
+    if (!q) return true;
+    return [t.noSj, t.kontainer, t.supir, t.nopol, t.customer, t.bl, t.vendor, t.kontBalikan].join(' ').toLowerCase().indexOf(q) > -1;
+  });
+  $('baris').innerHTML = rows.length ? rows.map(function(t){
+    var g = grupDari(t.status);
+    return '<tr><td><b>' + esc(t.noSj) + '</b><div class="kecil">' + esc(t.tglSj) + '</div></td>' +
+      '<td>' + esc(t.kontainer) + '<div class="kecil">' + esc(t.ukuran) + '</div></td>' +
+      '<td>' + esc(t.customer) + '<div class="kecil">' + esc(t.bl) + '</div></td>' +
+      '<td>' + esc(t.vendor) + '</td>' +
+      '<td>' + (t.supir ? esc(t.supir) + '<div class="kecil">' + esc(t.nopol) + (t.hp ? ' | ' + esc(t.hp) : '') + '</div>' : '<span class="kecil">belum ada</span>') + '</td>' +
+      '<td><span class="st ' + g.kelas + '">' + esc(g.label) + '</span></td>' +
+      '<td>' + esc(t.terima) + '</td><td>' + esc(t.muat) + '</td><td>' + esc(t.tiba) + '</td><td>' + esc(t.bongkar) + '</td>' +
+      '<td class="' + (t.menitTunggu > BATAS_TUNGGU_MENIT ? 'lama' : '') + '">' + jamMenit(t.menitTunggu) + (t.menitTunggu != null && !t.bongkar ? '<div class="kecil">masih antre</div>' : '') + '</td>' +
+      '<td>' + esc(t.kontBalikan) + (t.samaBeda ? '<div class="kecil">' + esc(t.samaBeda) + '</div>' : '') + '<div class="kecil">' + esc(t.depo) + '</div></td>' +
+      '<td>' + esc(t.lolo) + '</td><td class="tanda">' + esc(t.tanda) + '</td></tr>';
+  }).join('') : '<tr><td colspan="14" class="info" style="padding:16px">Tidak ada trip.</td></tr>';
+}
+
+if (token) muat(); else layarLogin();
+</script>
+</body>
+</html>
