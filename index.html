@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>SLI - Scan Surat Jalan</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f2f4f7;color:#1d2433}
+  header{background:#1f3864;color:#fff;padding:14px 16px;font-weight:600}
+  header small{display:block;font-weight:400;opacity:.8}
+  main{padding:14px;max-width:520px;margin:auto}
+  .card{background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  label{display:block;font-size:14px;margin:10px 0 4px;color:#444}
+  input,select,textarea{width:100%;padding:12px;font-size:16px;border:1px solid #c8ccd4;border-radius:8px;background:#fff}
+  button{width:100%;padding:14px;font-size:17px;font-weight:600;border:0;border-radius:10px;margin-top:12px;background:#1f3864;color:#fff}
+  button.sec{background:#e6e9ef;color:#1d2433}
+  button.ok{background:#1e8e3e}
+  button.no{background:#c5221f}
+  button:disabled{opacity:.5}
+  .row{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #eef0f3;font-size:15px}
+  .row span:first-child{color:#666}
+  .msg{padding:12px;border-radius:8px;margin-bottom:12px;font-size:15px}
+  .err{background:#fde7e7;color:#8a1c1c}.info{background:#e8f0fe;color:#174ea6}.sukses{background:#e6f4ea;color:#1e6b33}
+  .tabs{display:flex;gap:8px}.tabs button{margin-top:0}
+  .hint{font-size:13px;color:#666}
+  .hidden{display:none}
+  .status{display:inline-block;background:#fff3cd;color:#7a5b00;padding:4px 10px;border-radius:20px;font-size:14px;font-weight:600}
+</style>
+</head>
+<body>
+<header>PT Sinergi Logistik Indonesia<small>Scan Surat Jalan</small></header>
+<main>
+  <div id="pesan"></div>
+  <div id="layar"></div>
+</main>
+
+<script>
+// ====== ISI SEKALI: URL web app Apps Script (berakhiran /exec) ======
+var API_URL = 'https://script.google.com/macros/s/AKfycbzxICWT9bKOq7gZuE-eiDVYnCmgR1DmSCYOYwa94kg1qsoA9NwwntbtKsv8Pz_K0tyQtw/exec';
+// ====================================================================
+
+// Pengganti google.script.run: memanggil Apps Script lewat fetch tanpa cookie Google,
+// supaya tetap jalan di HP yang login beberapa akun Google.
+var google = { script: { run: buatRun() } };
+function buatRun(){
+  function Runner(ok, fail){ this._ok = ok; this._fail = fail; }
+  Runner.prototype.withSuccessHandler = function(f){ return new Runner(f, this._fail); };
+  Runner.prototype.withFailureHandler = function(f){ return new Runner(this._ok, f); };
+  ['apiLogin','apiDaftar','apiGantiPassword','apiLogout','apiDaftarPilihan','apiLihatTrip','apiAksi'].forEach(function(fn){
+    Runner.prototype[fn] = function(){
+      var ok = this._ok, fail = this._fail, args = Array.prototype.slice.call(arguments);
+      fetch(API_URL, { method: 'POST', credentials: 'omit', redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
+        .then(function(r){ return r.json(); })
+        .then(function(j){ if (j.error) throw new Error(j.error); if (ok) ok(j.hasil); })
+        .catch(function(e){ if (fail) fail(e); });
+    };
+  });
+  return new Runner();
+}
+</script>
+<script>
+var KODE = new URLSearchParams(location.search).get('t') || '';
+var S = { token: localStorage.getItem('sli_token'), peran: localStorage.getItem('sli_peran'), nama: localStorage.getItem('sli_nama') };
+var PILIHAN = { vendor: [], depo: [] };
+var LOKASI = null;
+
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function tampilPesan(teks, jenis){ $('pesan').innerHTML = teks ? '<div class="msg ' + (jenis||'err') + '">' + esc(teks) + '</div>' : ''; window.scrollTo(0,0); }
+function layar(html){ $('layar').innerHTML = html; }
+function perangkat(){ return navigator.userAgent.slice(0, 120); }
+
+function panggil(fn, args, ok){
+  tampilPesan('');
+  var btns = document.querySelectorAll('button'); btns.forEach(function(b){ b.disabled = true; });
+  var r = google.script.run.withSuccessHandler(function(res){
+    btns.forEach(function(b){ b.disabled = false; });
+    if (res && res.ok === false) { tampilPesan(res.pesan); if (res.belumDaftar) layarDaftar(); return; }
+    ok(res);
+  }).withFailureHandler(function(e){
+    btns.forEach(function(b){ b.disabled = false; });
+    if (String(e && e.message).indexOf('SESI_HABIS') > -1) { keluarLokal(); tampilPesan('Sesi habis, silakan login lagi.', 'info'); layarLogin(); return; }
+    tampilPesan('Gagal: ' + (e && e.message ? e.message : e) + '. Cek sinyal lalu coba lagi.');
+  });
+  r[fn].apply(r, args);
+}
+
+function ambilLokasi(){
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(function(p){
+    LOKASI = { lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy) };
+  }, function(){}, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+}
+
+/** Perkecil foto (maks 1280 px, JPEG 0.7) supaya cepat terkirim di sinyal lemah. */
+function bacaFoto(input, cb){
+  var f = input.files && input.files[0];
+  if (!f) return cb(null);
+  var rd = new FileReader();
+  rd.onload = function(){
+    var img = new Image();
+    img.onload = function(){
+      var max = 1280, w = img.width, h = img.height, k = Math.min(1, max / Math.max(w, h));
+      var c = document.createElement('canvas'); c.width = Math.round(w*k); c.height = Math.round(h*k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      cb(c.toDataURL('image/jpeg', 0.7));
+    };
+    img.src = rd.result;
+  };
+  rd.readAsDataURL(f);
+}
+
+function simpanSesi(token, peran, nama){
+  S = { token: token, peran: peran, nama: nama };
+  localStorage.setItem('sli_token', token); localStorage.setItem('sli_peran', peran); localStorage.setItem('sli_nama', nama || '');
+}
+function keluarLokal(){ ['sli_token','sli_peran','sli_nama'].forEach(function(k){ localStorage.removeItem(k); }); S = {}; }
+function keluar(){ var t = S.token; keluarLokal(); if (t) google.script.run.apiLogout(t); layarLogin(); }
+
+// ---------- LOGIN ----------
+function layarLogin(peran){
+  peran = peran || 'supir';
+  layar(
+    '<div class="card"><div class="tabs">' +
+      '<button class="' + (peran==='supir'?'':'sec') + '" onclick="layarLogin(\'supir\')">Supir</button>' +
+      '<button class="' + (peran==='penerima'?'':'sec') + '" onclick="layarLogin(\'penerima\')">Penerima BYD</button>' +
+    '</div>' +
+    '<label>Nomor HP</label><input id="hp" type="tel" inputmode="numeric" placeholder="0877xxxxxxxx">' +
+    '<label>Password</label><input id="pw" type="password" placeholder="Awal: tanggal lahir DDMMYYYY">' +
+    '<button onclick="login(\'' + peran + '\')">Masuk</button>' +
+    (peran === 'supir' ? '<button class="sec" onclick="layarDaftar()">Belum punya akun? Daftar</button>' : '') +
+    '<p class="hint">Setelah masuk, Anda tetap login 30 hari di HP ini.</p></div>'
+  );
+}
+function login(peran){
+  panggil('apiLogin', [$('hp').value, $('pw').value, peran], function(r){
+    simpanSesi(r.token, peran, r.nama);
+    if (r.wajibGanti) return layarGantiPassword();
+    lanjut();
+  });
+}
+
+function layarDaftar(){
+  var opsVendor = PILIHAN.vendor.map(function(v){ return '<option>' + esc(v) + '</option>'; }).join('');
+  layar(
+    '<div class="card"><b>Daftar akun supir</b>' +
+    '<label>Nama lengkap (sesuai KTP)</label><input id="d_nama">' +
+    '<label>NIK (16 digit)</label><input id="d_nik" inputmode="numeric" maxlength="16">' +
+    '<label>Tanggal lahir</label><input id="d_tgl" type="date">' +
+    '<label>Nomor HP</label><input id="d_hp" type="tel" inputmode="numeric">' +
+    '<label>Vendor</label><select id="d_vendor"><option value="">-- pilih --</option><option>SLI</option>' + opsVendor + '</select>' +
+    '<label>Nopol yang biasa dibawa</label><input id="d_nopol" placeholder="AD 1417 SA">' +
+    '<label>Buat password (min. 6, bukan tanggal lahir)</label><input id="d_pw" type="password">' +
+    '<label style="display:flex;gap:8px;align-items:flex-start"><input id="d_setuju" type="checkbox" style="width:auto;margin-top:3px">' +
+    '<span class="hint">Saya setuju NIK dan data saya dipakai PT Sinergi Logistik Indonesia hanya untuk keperluan operasional pengiriman.</span></label>' +
+    '<button onclick="daftar()">Daftar</button><button class="sec" onclick="layarLogin()">Kembali</button></div>'
+  );
+}
+function daftar(){
+  var d = { nama: $('d_nama').value, nik: $('d_nik').value, tglLahir: $('d_tgl').value, hp: $('d_hp').value,
+    vendor: $('d_vendor').value, nopol: $('d_nopol').value, password: $('d_pw').value, setuju: $('d_setuju').checked };
+  panggil('apiDaftar', [d], function(r){ simpanSesi(r.token, 'supir', r.nama); tampilPesan('Akun dibuat. Admin akan memverifikasi data Anda.', 'sukses'); lanjut(); });
+}
+
+function layarGantiPassword(){
+  layar('<div class="card"><b>Ganti password</b><p class="hint">Password awal dari tanggal lahir mudah ditebak. Buat password baru.</p>' +
+    '<label>Password baru</label><input id="pw1" type="password"><label>Ulangi</label><input id="pw2" type="password">' +
+    '<button onclick="gantiPw()">Simpan</button></div>');
+}
+function gantiPw(){
+  if ($('pw1').value !== $('pw2').value) return tampilPesan('Password tidak sama.');
+  panggil('apiGantiPassword', [S.token, $('pw1').value], function(){ tampilPesan('Password diganti.', 'sukses'); lanjut(); });
+}
+
+// ---------- TRIP ----------
+function lanjut(){
+  if (!KODE) {
+    layar('<div class="card">Halo <b>' + esc(S.nama) + '</b>. Scan QR di surat jalan dengan kamera HP untuk membuka trip.' +
+      '<button class="sec" onclick="keluar()">Keluar</button></div>');
+    return;
+  }
+  ambilLokasi();
+  panggil('apiLihatTrip', [S.token, KODE], tampilTrip);
+}
+
+function tampilTrip(r){
+  var i = r.info, h = '';
+  if (r.pesan) tampilPesan(r.pesan, 'info');
+  h += '<div class="card">Halo <b>' + esc(r.nama) + '</b>' + (r.peran==='penerima' ? ' (penerima)' : '') +
+       '<div style="margin:10px 0"><span class="status">' + esc(i.status) + '</span></div>' +
+       baris('Surat jalan', i.noSj) + baris('Kontainer', i.kontainer + (i.ukuran ? ' / ' + i.ukuran : '')) +
+       baris('Customer', i.customer) + baris('Supir', i.namaSupir) + baris('Nopol', i.nopol) +
+       baris('Terima job', i.waktuTerima) + baris('Muat', i.waktuMuat) + baris('Tiba BYD', i.waktuTiba) +
+       baris('Hasil penerima', i.hasilTerima) + baris('Selesai bongkar', i.waktuBongkar) +
+       baris('Kontainer balikan', i.kontBalikan) + baris('Depo', i.depo) + baris('Lolo', i.lolo) + '</div>';
+  if (i.pesanPenerima) h += '<div class="msg info">' + esc(i.pesanPenerima) + '</div>';
+
+  r.aksi.forEach(function(a){
+    if (a === 'terima') h += '<div class="card"><b>Terima job ini?</b>' +
+      '<label>Nopol truk</label><input id="nopol" value="' + esc(r.nopolDefault) + '">' +
+      '<p class="hint">Nama, NIK dan HP terisi otomatis dari akun Anda. Waktu dicatat sistem.</p>' +
+      '<button class="ok" onclick="aksi(\'terima\',{nopol:$(\'nopol\').value})">Terima job</button></div>';
+    if (a === 'muat') h += '<div class="card"><b>Sudah muat?</b><p class="hint">Wajib sebelum penerima BYD bisa scan.</p>' +
+      '<label>Foto EIR out / kontainer + nomornya</label><input id="f_muat" type="file" accept="image/*" capture="environment">' +
+      '<button class="ok" onclick="aksiFoto(\'muat\',\'f_muat\')">Sudah muat</button></div>';
+    if (a === 'penerima') h += '<div class="card"><b>Konfirmasi kedatangan</b>' +
+      '<button class="ok" onclick="aksi(\'penerima\',{diterima:true})">Diterima</button>' +
+      '<label>Alasan jika tidak diterima</label><input id="alasan" placeholder="mis. perlu ganti kontainer">' +
+      '<button class="no" onclick="tolak()">Tidak diterima</button></div>';
+    if (a === 'bongkar') h += '<div class="card"><b>Selesai bongkar</b>' +
+      '<label>Foto surat jalan yang sudah ditandatangani & dicap</label><input id="f_sj" type="file" accept="image/*" capture="environment">' +
+      '<button class="ok" onclick="aksiFoto(\'bongkar\',\'f_sj\')">Selesai bongkar</button></div>';
+    if (a === 'retur') h += '<div class="card"><b>Retur ke depo</b>' +
+      '<label>No. kontainer balikan</label><input id="kb" value="' + esc(String(i.kontainer||'').replace(/\s/g,'')) + '" style="text-transform:uppercase">' +
+      '<p class="hint">Ubah jika kontainer ditukar.</p>' +
+      '<label>Depo</label><select id="depo"><option value="">-- pilih --</option>' +
+        PILIHAN.depo.map(function(d){ return '<option>' + esc(d) + '</option>'; }).join('') + '<option value="LAIN">Depo lain...</option></select>' +
+      '<input id="depoLain" class="hidden" placeholder="Nama depo">' +
+      '<label>Foto DO kosongan / SPPB (wajib jika kontainer tukar)</label><input id="f_dok" type="file" accept="image/*" capture="environment">' +
+      '<label>Foto EIR in</label><input id="f_eir" type="file" accept="image/*" capture="environment">' +
+      '<button class="ok" onclick="retur()">Kirim data retur</button></div>';
+    if (a === 'lolo') h += '<div class="card"><b>Ajukan lolo</b><p class="hint">Terbuka karena kontainer sudah diterima penerima BYD. Diproses setelah EIR in diunggah.</p>' +
+      '<label>Catatan (opsional)</label><input id="cat_lolo">' +
+      '<button onclick="aksi(\'lolo\',{catatan:$(\'cat_lolo\').value})">Ajukan lolo</button></div>';
+  });
+  if (!r.aksi.length && !r.pesan && !i.pesanPenerima) h += '<div class="msg info">Tidak ada langkah yang perlu dilakukan sekarang.</div>';
+  h += '<button class="sec" onclick="keluar()">Keluar</button>';
+  layar(h);
+  var sel = $('depo'); if (sel) sel.onchange = function(){ $('depoLain').classList.toggle('hidden', sel.value !== 'LAIN'); };
+}
+function baris(k, v){ return v ? '<div class="row"><span>' + esc(k) + '</span><span>' + esc(v) + '</span></div>' : ''; }
+
+function aksi(nama, data){
+  data = data || {}; data.lokasi = LOKASI; data.perangkat = perangkat();
+  panggil('apiAksi', [S.token, KODE, nama, data], function(){ tampilPesan('Tersimpan.', 'sukses'); panggil('apiLihatTrip', [S.token, KODE], tampilTrip); });
+}
+function aksiFoto(nama, idInput){
+  bacaFoto($(idInput), function(foto){ if (!foto) return tampilPesan('Ambil foto dulu.'); aksi(nama, { foto: foto }); });
+}
+function tolak(){
+  if (!$('alasan').value) return tampilPesan('Isi alasan tidak diterima.');
+  aksi('penerima', { diterima: false, alasan: $('alasan').value });
+}
+function retur(){
+  var depo = $('depo').value === 'LAIN' ? $('depoLain').value : $('depo').value;
+  bacaFoto($('f_eir'), function(eir){
+    if (!eir) return tampilPesan('Foto EIR in wajib.');
+    bacaFoto($('f_dok'), function(dok){
+      aksi('retur', { kontBalikan: $('kb').value, depo: depo, fotoEir: eir, fotoDok: dok });
+    });
+  });
+}
+
+// ---------- MULAI ----------
+google.script.run.withSuccessHandler(function(p){ PILIHAN = p || PILIHAN; }).apiDaftarPilihan();
+if (S.token) lanjut(); else layarLogin();
+</script>
+</body>
+</html>
